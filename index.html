@@ -4,101 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>网页图片下载器</title>
+<link rel="stylesheet" href="css/style.css">
+<!-- 第三方库 -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
-<style>
-*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
-html{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:#0f0f11;color:#e4e4e7}
-body{min-height:100vh}
-.container{max-width:1200px;margin:0 auto;padding:20px}
-
-/* Header */
-.header{text-align:center;padding:40px 0 30px}
-.header h1{font-size:28px;font-weight:700;background:linear-gradient(135deg,#60a5fa,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent}
-.header p{color:#a1a1aa;font-size:14px;margin-top:8px}
-
-/* Search Box */
-.search-box{background:#1a1a1e;border:1px solid #27272a;border-radius:12px;padding:20px;margin-bottom:24px}
-.search-box label{display:block;font-size:13px;color:#a1a1aa;margin-bottom:8px;font-weight:500}
-.input-row{display:flex;gap:10px}
-.input-row input{flex:1;background:#27272a;border:1px solid #3f3f46;border-radius:8px;padding:12px 16px;font-size:14px;color:#e4e4e7;outline:none;transition:border .2s}
-.input-row input:focus{border-color:#60a5fa}
-.input-row input::placeholder{color:#71717a}
-.btn{background:#3b82f6;color:#fff;border:none;border-radius:8px;padding:12px 24px;font-size:14px;font-weight:600;cursor:pointer;transition:background .2s;white-space:nowrap;display:flex;align-items:center;gap:6px}
-.btn:hover{background:#2563eb}
-.btn:disabled{background:#3f3f46;color:#71717a;cursor:not-allowed}
-.btn-secondary{background:#27272a;color:#e4e4e7;border:1px solid #3f3f46}
-.btn-secondary:hover{background:#3f3f46}
-.btn-danger{background:#ef4444}
-.btn-danger:hover{background:#dc2626}
-
-/* Stats Bar */
-.stats-bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;padding:12px 16px;background:#1a1a1e;border-radius:10px;border:1px solid #27272a}
-.stats-bar .info{font-size:14px;color:#a1a1aa}
-.stats-bar .info strong{color:#e4e4e7}
-.stats-bar .actions{display:flex;gap:8px;align-items:center}
-
-/* Image Grid */
-.image-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
-.image-item{position:relative;background:#1a1a1e;border:1px solid #27272a;border-radius:10px;overflow:hidden;cursor:pointer;transition:border-color .2s,border-width .2s}
-.image-item:hover{border-color:#3f3f46}
-.image-item.selected{border-color:#3b82f6;border-width:2px}
-.image-item .checkbox{position:absolute;top:10px;right:10px;width:22px;height:22px;border:2px solid rgba(255,255,255,0.6);border-radius:6px;background:rgba(0,0,0,0.4);z-index:2;display:flex;align-items:center;justify-content:center;transition:all .2s}
-.image-item.selected .checkbox{background:#3b82f6;border-color:#3b82f6}
-.image-item .checkbox::after{content:'';width:6px;height:10px;border:2px solid #fff;border-top:none;border-left:none;transform:rotate(45deg) translateY(-1px);opacity:0;transition:opacity .2s}
-.image-item.selected .checkbox::after{opacity:1}
-.image-item .thumb-wrap{width:100%;aspect-ratio:4/3;overflow:hidden;background:#09090b;position:relative}
-.image-item .thumb-wrap img{width:100%;height:100%;object-fit:cover;transition:transform .3s}
-.image-item:hover .thumb-wrap img{transform:scale(1.05)}
-.image-item .file-info{padding:8px 10px;font-size:11px;color:#71717a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.image-item .file-info .name{color:#a1a1aa}
-.image-item .file-info .size{color:#52525b}
-.image-item .img-index{position:absolute;top:10px;left:10px;background:rgba(0,0,0,0.6);color:#fff;font-size:11px;padding:2px 8px;border-radius:4px;z-index:2;font-weight:600}
-
-/* Empty & Loading */
-.empty-state,.loading-state,.error-state{text-align:center;padding:80px 20px}
-.empty-state .icon{font-size:48px;margin-bottom:16px;opacity:0.5}
-.empty-state p{color:#a1a1aa;font-size:14px}
-.loading-state .spinner{width:36px;height:36px;border:3px solid #27272a;border-top-color:#3b82f6;border-radius:50%;animation:spin .8s linear infinite;margin:0 auto 16px}
-@keyframes spin{to{transform:rotate(360deg)}}
-.loading-state p{color:#a1a1aa;font-size:14px}
-.error-state{color:#fca5a5}
-.error-state .icon{font-size:48px;margin-bottom:12px}
-.error-state .msg{font-size:14px;margin-bottom:16px}
-.error-state .detail{font-size:12px;color:#a1a1aa}
-
-/* Loading overlay per image */
-.image-item.loading .thumb-wrap::after{content:'';position:absolute;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center}
-.image-item.loading .thumb-wrap::before{content:'';position:absolute;top:50%;left:50%;width:24px;height:24px;border:2px solid rgba(255,255,255,0.3);border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite;z-index:3;transform:translate(-50%,-50%)}
-
-/* Footer */
-.footer{text-align:center;padding:30px;color:#52525b;font-size:12px}
-
-/* Toast */
-.toast{position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:#1a1a1e;border:1px solid #3f3f46;border-radius:10px;padding:12px 24px;font-size:14px;color:#e4e4e7;z-index:100;box-shadow:0 8px 32px rgba(0,0,0,0.5);display:none;align-items:center;gap:8px}
-.toast.show{display:flex}
-.toast.error{border-color:#ef4444;color:#fca5a5}
-
-/* Progress Modal */
-.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:99;display:none;align-items:center;justify-content:center}
-.modal-overlay.show{display:flex}
-.modal{background:#1a1a1e;border:1px solid #3f3f46;border-radius:16px;padding:30px;width:400px;max-width:90vw}
-.modal h3{font-size:16px;margin-bottom:16px}
-.progress-bar{background:#27272a;border-radius:8px;height:8px;overflow:hidden;margin:12px 0}
-.progress-bar .fill{height:100%;background:linear-gradient(90deg,#3b82f6,#a78bfa);border-radius:8px;width:0%;transition:width .3s}
-.modal .status{font-size:13px;color:#a1a1aa;margin-top:8px}
-
-/* Responsive */
-@media(max-width:640px){
-  .container{padding:12px}
-  .header{padding:24px 0 16px}
-  .header h1{font-size:22px}
-  .input-row{flex-direction:column}
-  .image-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
-  .stats-bar{flex-direction:column;gap:10px;align-items:stretch}
-  .stats-bar .actions{justify-content:flex-end}
-}
-</style>
 </head>
 <body>
 
@@ -116,10 +25,10 @@ body{min-height:100vh}
     </div>
   </div>
 
-  <!-- 状态区域 -->
+  <!-- 结果区域 -->
   <div id="resultsArea"></div>
 
-  <div class="footer">Powered by Cloudflare Workers</div>
+  <div class="footer">Powered by GitHub Pages · 图片发现 v2（14 种策略）</div>
 </div>
 
 <!-- Toast -->
@@ -129,282 +38,20 @@ body{min-height:100vh}
 <div class="modal-overlay" id="progressModal">
   <div class="modal">
     <h3>📥 正在下载...</h3>
+    <div class="progress-info">
+      <span id="progressCount">0 / 0</span>
+      <span>完成</span>
+    </div>
     <div class="progress-bar"><div class="fill" id="progressFill"></div></div>
     <div class="status" id="progressStatus">准备中...</div>
   </div>
 </div>
 
-<script>
-const API_BASE = ''; // 同域，worker 处理
-let allImages = [];
-let selectedIndices = new Set();
+<!-- 模块化 JS （按依赖顺序加载） -->
+<script src="js/discoverer.js"></script>
+<script src="js/downloader.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
 
-const urlInput = document.getElementById('urlInput');
-const fetchBtn = document.getElementById('fetchBtn');
-const resultsArea = document.getElementById('resultsArea');
-const toast = document.getElementById('toast');
-const progressModal = document.getElementById('progressModal');
-const progressFill = document.getElementById('progressFill');
-const progressStatus = document.getElementById('progressStatus');
-
-// 自动补全 http://
-urlInput.addEventListener('blur', () => {
-  let val = urlInput.value.trim();
-  if (val && !val.startsWith('http://') && !val.startsWith('https://')) {
-    urlInput.value = 'https://' + val;
-  }
-});
-urlInput.addEventListener('keydown', e => { if (e.key === 'Enter') fetchBtn.click(); });
-
-// 获取图片
-fetchBtn.addEventListener('click', async () => {
-  const url = urlInput.value.trim();
-  if (!url) {
-    showToast('请输入网址', true);
-    return;
-  }
-
-  setLoading(true);
-  resultsArea.innerHTML = `<div class="loading-state"><div class="spinner"></div><p>正在抓取 ${url} ...</p></div>`;
-
-  try {
-    const res = await fetch(`/api/fetch?url=${encodeURIComponent(url)}`);
-    const data = await res.json();
-
-    if (!res.ok || data.error) {
-      resultsArea.innerHTML = `
-        <div class="error-state">
-          <div class="icon">😵</div>
-          <div class="msg">抓取失败</div>
-          <div class="detail">${data.error || '未知错误'}</div>
-        </div>`;
-      return;
-    }
-
-    if (data.images.length === 0) {
-      resultsArea.innerHTML = `
-        <div class="empty-state">
-          <div class="icon">🔍</div>
-          <p>页面中没有找到图片</p>
-          <p style="font-size:12px;margin-top:8px;color:#71717a">可能页面需要 JavaScript 渲染，或者图片有访问限制</p>
-        </div>`;
-      return;
-    }
-
-    allImages = data.images;
-    selectedIndices = new Set(allImages.map((_, i) => i)); // 默认全选
-    renderImages(data);
-  } catch (err) {
-    resultsArea.innerHTML = `
-      <div class="error-state">
-        <div class="icon">💥</div>
-        <div class="msg">请求失败</div>
-        <div class="detail">${err.message}</div>
-      </div>`;
-  } finally {
-    setLoading(false);
-  }
-});
-
-function renderImages(data) {
-  selectedIndices = new Set(allImages.map((_, i) => i)); // 默认全选
-  const selectedCount = selectedIndices.size;
-
-  resultsArea.innerHTML = `
-    <div class="stats-bar">
-      <div class="info">
-        页面：<strong>${escapeHtml(data.title)}</strong> ｜
-        共 <strong>${data.total}</strong> 张图片 ｜
-        已选 <strong id="selectedCount">${selectedCount}</strong> 张
-      </div>
-      <div class="actions">
-        <button class="btn btn-secondary" id="selectAllBtn">✅ 全选</button>
-        <button class="btn btn-secondary" id="deselectAllBtn">取消</button>
-        <button class="btn" id="downloadBtn">📥 下载选中</button>
-      </div>
-    </div>
-    <div class="image-grid" id="imageGrid"></div>
-  `;
-
-  const grid = document.getElementById('imageGrid');
-
-  allImages.forEach((img, i) => {
-    const item = document.createElement('div');
-    item.className = 'image-item selected';
-    item.dataset.index = i;
-    item.innerHTML = `
-      <div class="checkbox"></div>
-      <div class="img-index">#${i + 1}</div>
-      <div class="thumb-wrap">
-        <img src="/api/proxy?url=${encodeURIComponent(img.url)}" alt="${escapeHtml(img.fileName)}" loading="lazy">
-      </div>
-      <div class="file-info">
-        <div class="name" title="${escapeHtml(img.fileName)}">${escapeHtml(truncate(img.fileName, 28))}</div>
-        <div class="size">${img.width ? img.width + 'px' : ''} ${getExt(img.fileName)}</div>
-      </div>
-    `;
-
-    // 图片加载错误处理
-    const imgEl = item.querySelector('img');
-    imgEl.onerror = function() {
-      // 尝试用原始 URL 直接加载
-      this.src = img.url;
-      this.onerror = function() {
-        this.parentElement.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#52525b;font-size:13px">❌ 加载失败</div>';
-      };
-    };
-
-    item.addEventListener('click', () => {
-      const idx = parseInt(item.dataset.index);
-      if (selectedIndices.has(idx)) {
-        selectedIndices.delete(idx);
-        item.classList.remove('selected');
-      } else {
-        selectedIndices.add(idx);
-        item.classList.add('selected');
-      }
-      document.getElementById('selectedCount').textContent = selectedIndices.size;
-    });
-
-    grid.appendChild(item);
-
-    // 延迟加载完成后移除 loading 状态
-    imgEl.addEventListener('load', () => {
-      item.classList.remove('loading');
-    });
-    // 先添加 loading 状态
-    item.classList.add('loading');
-  });
-
-  // 全选/取消
-  document.getElementById('selectAllBtn').addEventListener('click', () => {
-    selectedIndices = new Set(allImages.map((_, i) => i));
-    grid.querySelectorAll('.image-item').forEach(el => el.classList.add('selected'));
-    document.getElementById('selectedCount').textContent = selectedIndices.size;
-  });
-
-  document.getElementById('deselectAllBtn').addEventListener('click', () => {
-    selectedIndices = new Set();
-    grid.querySelectorAll('.image-item').forEach(el => el.classList.remove('selected'));
-    document.getElementById('selectedCount').textContent = 0;
-  });
-
-  // 下载
-  document.getElementById('downloadBtn').addEventListener('click', downloadSelected);
-}
-
-async function downloadSelected() {
-  if (selectedIndices.size === 0) {
-    showToast('请先选择要下载的图片', true);
-    return;
-  }
-
-  const selected = allImages.filter((_, i) => selectedIndices.has(i));
-
-  if (selected.length === 1) {
-    // 单张直接下载
-    const img = selected[0];
-    progressModal.classList.add('show');
-    progressFill.style.width = '50%';
-    progressStatus.textContent = '正在下载...';
-
-    try {
-      const res = await fetch(`/api/proxy?url=${encodeURIComponent(img.url)}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-      const blob = await res.blob();
-      const ext = getExt(img.fileName) || '.jpg';
-      const name = img.fileName.includes('.') ? img.fileName : `image_1${ext}`;
-      saveAs(blob, name);
-      showToast(`✅ 已下载 ${name}`);
-    } catch (err) {
-      showToast(`下载失败: ${err.message}`, true);
-    } finally {
-      progressModal.classList.remove('show');
-    }
-    return;
-  }
-
-  // 多张打包 ZIP
-  progressModal.classList.add('show');
-  progressFill.style.width = '0%';
-  progressStatus.textContent = `准备打包 ${selected.length} 张图片...`;
-
-  const zip = new JSZip();
-  let completed = 0;
-  const total = selected.length;
-
-  for (const [i, img] of selected.entries()) {
-    try {
-      progressStatus.textContent = `下载中 (${i + 1}/${total}): ${truncate(img.fileName, 20)}`;
-      progressFill.style.width = `${(i / total) * 80}%`;
-
-      const res = await fetch(`/api/proxy?url=${encodeURIComponent(img.url)}`);
-      if (!res.ok) continue;
-
-      const blob = await res.blob();
-      const ext = getExt(img.fileName) || '.jpg';
-      const name = img.fileName.includes('.') ? img.fileName : `image_${i + 1}${ext}`;
-      zip.file(name, blob);
-      completed++;
-    } catch (e) {
-      console.warn('跳过:', img.url, e.message);
-    }
-  }
-
-  if (completed === 0) {
-    showToast('下载失败，所有图片都无法获取', true);
-    progressModal.classList.remove('show');
-    return;
-  }
-
-  progressFill.style.width = '90%';
-  progressStatus.textContent = '正在打包 ZIP...';
-
-  try {
-    const zipBlob = await zip.generateAsync({ type: 'blob' }, (meta) => {
-      progressFill.style.width = `${90 + (meta.percent / 10)}%`;
-    });
-
-    const pageTitle = document.querySelector('.stats-bar .info strong')?.textContent || 'images';
-    const safeName = pageTitle.replace(/[<>:"/\\|?*]/g, '_').substring(0, 30) || 'images';
-    saveAs(zipBlob, `${safeName}_${completed}张.zip`);
-    showToast(`✅ 已下载 ${completed}/${total} 张图片`);
-  } catch (err) {
-    showToast(`打包失败: ${err.message}`, true);
-  } finally {
-    progressModal.classList.remove('show');
-  }
-}
-
-// ===================== 工具函数 =====================
-
-function setLoading(loading) {
-  fetchBtn.disabled = loading;
-  fetchBtn.textContent = loading ? '⏳ 抓取中...' : '🔍 获取图片';
-}
-
-function showToast(msg, isError = false) {
-  toast.textContent = msg;
-  toast.className = 'toast show' + (isError ? ' error' : '');
-  clearTimeout(toast._timer);
-  toast._timer = setTimeout(() => { toast.classList.remove('show'); }, 3000);
-}
-
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
-
-function truncate(str, len) {
-  return str.length > len ? str.substring(0, len) + '...' : str;
-}
-
-function getExt(filename) {
-  const dot = filename.lastIndexOf('.');
-  return dot > 0 ? filename.substring(dot).toLowerCase() : '.jpg';
-}
-</script>
 </body>
 </html>
