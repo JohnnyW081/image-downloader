@@ -108,8 +108,9 @@
     `;
 
     const grid = document.getElementById('imageGrid');
-    const CORS_PROXIES = window.ID.CORS_PROXIES || [{ url: 'https://api.allorigins.win/raw?url=' }];
-    const IMG_PROXY = CORS_PROXIES[0]?.url || 'https://api.allorigins.win/raw?url=';
+    const proxies = window.ID.CORS_PROXIES || [{ url: 'https://api.allorigins.win/raw?url=' }];
+    // 缩略图用第一个可用的代理（自动回退由 app.js 控制）
+    const IMG_PROXY = proxies.find(p => p && p.url)?.url || 'https://api.allorigins.win/raw?url=';
 
     // 分块渲染（虚拟滚动效果）
     function renderItems(items) {

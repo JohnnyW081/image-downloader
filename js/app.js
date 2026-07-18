@@ -9,13 +9,30 @@
 
   // ===================== 配置 =====================
 
+  /** Vercel 代理地址（自动检测） */
+  function getVercelProxy() {
+    // 如果部署在 Vercel 上，自动拼接 API 地址
+    if (window.location.hostname.endsWith('.vercel.app') || window.location.hostname === 'localhost') {
+      return window.location.origin + '/api/proxy?url=';
+    }
+    return null;
+  }
+
   /** CORS 代理列表（按优先级排序，自动切换） */
-  const CORS_PROXIES = [
+  const CORS_PROXIES = [];
+
+  // 自动添加 Vercel 代理（如果在 Vercel 上运行）
+  const vercelProxy = getVercelProxy();
+  if (vercelProxy) {
+    CORS_PROXIES.push({ name: '自建代理', url: vercelProxy });
+  }
+
+  // 添加免费公共代理作为后备
+  CORS_PROXIES.push(
     { name: 'allOrigins', url: 'https://api.allorigins.win/raw?url=' },
     { name: 'corsproxy.io', url: 'https://corsproxy.io/?' },
-    { name: 'codetabs', url: 'https://api.codetabs.com/v1/proxy?quest=' },
-    { name: 'corsproxy.org', url: 'https://corsproxy.org/?' }
-  ];
+    { name: 'codetabs', url: 'https://api.codetabs.com/v1/proxy?quest=' }
+  );
 
   // ===================== 状态 =====================
 

@@ -1,15 +1,8 @@
 {
-  "name": "image-downloader",
-  "version": "1.0.0",
-  "description": "",
-  "main": "_worker.js",
+  "private": true,
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "vercel dev"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
   "devDependencies": {
     "wrangler": "^4.112.0"
   }
