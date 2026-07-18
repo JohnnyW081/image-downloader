@@ -108,7 +108,8 @@
     `;
 
     const grid = document.getElementById('imageGrid');
-    const IMG_PROXY = window.ID.app?.IMG_PROXY || 'https://api.allorigins.win/raw?url=';
+    const CORS_PROXIES = window.ID.CORS_PROXIES || [{ url: 'https://api.allorigins.win/raw?url=' }];
+    const IMG_PROXY = CORS_PROXIES[0]?.url || 'https://api.allorigins.win/raw?url=';
 
     // 分块渲染（虚拟滚动效果）
     function renderItems(items) {

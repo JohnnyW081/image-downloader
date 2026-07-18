@@ -27,21 +27,30 @@
   // ===================== 下载函数 =====================
 
   /**
-   * 通过 CORS 代理获取图片 Blob
+   * 依次尝试代理列表，返回第一个成功的 fetch 响应
    */
-  async function fetchBlob(url, proxyUrl) {
-    const res = await fetch(proxyUrl + encodeURIComponent(url));
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.blob();
+  async function fetchWithFallback(url, proxies) {
+    let lastErr = null;
+    for (const proxy of proxies) {
+      try {
+        const proxyUrl = (typeof proxy === 'string' ? proxy : proxy.url) + encodeURIComponent(url);
+        const res = await fetch(proxyUrl, { signal: AbortSignal.timeout(15000) });
+        if (res.ok) return await res.blob();
+        lastErr = new Error(`HTTP ${res.status}`);
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error('所有代理均失败');
   }
 
   /**
    * 下载单张图片
    * @param {{ url: string, fileName: string }} img
-   * @param {string} proxyUrl
+   * @param {Array} proxies - 代理列表 [{name, url}]
    */
-  async function downloadSingle(img, proxyUrl) {
-    const blob = await fetchBlob(img.url, proxyUrl);
+  async function downloadSingle(img, proxies) {
+    const blob = await fetchWithFallback(img.url, proxies);
     const ext = getExt(img.fileName);
     const name = safeFileName(img.fileName.includes('.') ? img.fileName : `image${ext}`);
     saveAs(blob, name);
@@ -51,11 +60,11 @@
   /**
    * 批量下载并打包 ZIP
    * @param {Array} images - 图片对象数组
-   * @param {string} proxyUrl
+   * @param {Array} proxies - 代理列表 [{name, url}]
    * @param {Function} onProgress - (current, total, status) => void
    * @returns {{ success: boolean, completed: number, total: number, errors: number }}
    */
-  async function downloadZip(images, proxyUrl, onProgress) {
+  async function downloadZip(images, proxies, onProgress) {
     const zip = new JSZip();
     let completed = 0;
     let errors = 0;
@@ -65,7 +74,7 @@
       const img = images[i];
       try {
         onProgress(i + 1, total, `下载中: ${truncateLabel(img.fileName, 25)} (${i + 1}/${total})`);
-        const blob = await fetchBlob(img.url, proxyUrl);
+        const blob = await fetchWithFallback(img.url, proxies);
         const ext = getExt(img.fileName);
         const name = safeFileName(img.fileName.includes('.') ? img.fileName : `image_${i + 1}${ext}`);
         zip.file(name, blob);
@@ -99,5 +108,5 @@
   // ===================== 导出 =====================
 
   window.ID = window.ID || {};
-  window.ID.downloader = { downloadSingle, downloadZip, fetchBlob };
+  window.ID.downloader = { downloadSingle, downloadZip };
 })();
