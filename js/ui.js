@@ -104,6 +104,16 @@
         <label><input type="checkbox" id="hideSmallCheck"> 隐藏 &lt; 100px</label>
         <button class="btn btn-secondary" id="clearFiltersBtn" style="padding:4px 12px;font-size:12px">清除</button>
       </div>
+      <div class="filter-row format-row" style="margin-top:6px">
+        <span class="filter-label">📁</span>
+        <span style="font-size:12px;color:#71717a;margin-right:4px">按格式全选:</span>
+        <button class="btn btn-secondary fmt-btn" data-fmt=".jpg" style="padding:3px 10px;font-size:12px">JPG</button>
+        <button class="btn btn-secondary fmt-btn" data-fmt=".png" style="padding:3px 10px;font-size:12px">PNG</button>
+        <button class="btn btn-secondary fmt-btn" data-fmt=".webp" style="padding:3px 10px;font-size:12px">WEBP</button>
+        <button class="btn btn-secondary fmt-btn" data-fmt=".gif" style="padding:3px 10px;font-size:12px">GIF</button>
+        <button class="btn btn-secondary fmt-btn" data-fmt="other" style="padding:3px 10px;font-size:12px">其他</button>
+        <button class="btn btn-secondary" id="clearSelBtn" style="padding:3px 10px;font-size:12px">清空选择</button>
+      </div>
       <div class="image-grid" id="imageGrid"></div>
     `;
 
@@ -218,6 +228,48 @@
     // ---- 下载按钮 ----
     document.getElementById('downloadBtn').addEventListener('click', () => {
       if (callbacks.onDownload) callbacks.onDownload();
+    });
+
+    // ---- 按格式全选 ----
+    // 辅助：更新选中项 UI（所有 .image-item 的高亮）
+    function refreshSelectedUI() {
+      grid.querySelectorAll('.image-item').forEach(el => {
+        const idx = parseInt(el.dataset.index);
+        el.classList.toggle('selected', selectedIndices.has(idx));
+      });
+      const countEl = document.getElementById('selectedCount');
+      if (countEl) countEl.textContent = selectedIndices.size;
+    }
+
+    document.querySelectorAll('.fmt-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const fmt = btn.dataset.fmt;
+        selectedIndices.clear();
+        allImages.forEach((img, i) => {
+          const ext = getExt(img.fileName).toLowerCase();
+          let match;
+          if (fmt === 'other') {
+            // "其他" = 非 jpg/png/webp/gif
+            match = !['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext);
+          } else if (fmt === '.jpg') {
+            match = ext === '.jpg' || ext === '.jpeg';
+          } else {
+            match = ext === fmt;
+          }
+          if (match) selectedIndices.add(i);
+        });
+        refreshSelectedUI();
+        // Toast 提示选中数量
+        if (window.ID && window.ID.ui) {
+          window.ID.ui.showToast(`已全选 ${selectedIndices.size} 张 ${btn.textContent} 图片`, false, 1500);
+        }
+      });
+    });
+
+    // ---- 清空选择 ----
+    document.getElementById('clearSelBtn').addEventListener('click', () => {
+      selectedIndices.clear();
+      refreshSelectedUI();
     });
   }
 
