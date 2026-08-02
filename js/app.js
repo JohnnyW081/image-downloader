@@ -134,8 +134,19 @@
         return;
       }
 
+      // 过滤小尺寸图片（探测实际宽高，剔除过小的）
+      ID.ui.showState('loading', '正在检测图片尺寸，过滤小图...');
+      const MIN_DIM = 200; // 宽或高小于 200px 视为小图剔除
+      const filtered = await filterSmallImages(data.images, CORS_PROXIES, MIN_DIM);
+      const removedSmall = data.images.length - filtered.length;
+
+      if (filtered.length === 0) {
+        ID.ui.showState('empty', `找到 ${data.images.length} 张，但均为小尺寸图片（<${MIN_DIM}px），已全部过滤`);
+        return;
+      }
+
       // 保存状态并渲染
-      allImages = data.images;
+      allImages = filtered;
       selectedIndices = new Set(allImages.map((_, i) => i)); // 默认全选
 
       ID.ui.renderImageGrid(allImages, selectedIndices, {
@@ -143,7 +154,8 @@
         onDownload: handleDownload
       });
 
-      const msg = `✅ ${usedProxy} 找到 ${data.total} 张（${Object.entries(data.sourceStats).map(([k, v]) => `${k}:${v}`).join(', ')}）`;
+      const filterNote = removedSmall > 0 ? `，已过滤 ${removedSmall} 张小图` : '';
+      const msg = `✅ ${usedProxy} 找到 ${data.total} 张（${Object.entries(data.sourceStats).map(([k, v]) => `${k}:${v}`).join(', ')}）${filterNote}`;
       ID.ui.showToast(msg, false, 2000);
 
     } catch (err) {
@@ -152,6 +164,57 @@
     } finally {
       ID.ui.setLoading(false);
     }
+  }
+
+  // ===================== 小尺寸图片过滤 =====================
+
+  /**
+   * 探测图片实际尺寸，过滤掉宽或高小于 minDim 的图片
+   * @param {Array} images - 图片对象数组
+   * @param {Array} proxies - 代理列表
+   * @param {number} minDim - 最小边长阈值
+   * @returns {Promise<Array>}
+   */
+  async function filterSmallImages(images, proxies, minDim) {
+    const IMG_PROXY = proxies.find(p => p && p.url)?.url || 'https://api.allorigins.win/raw?url=';
+    const result = [];
+
+    // 分批并行探测尺寸，避免一次加载太多
+    const CONCURRENCY = 10;
+    for (let i = 0; i < images.length; i += CONCURRENCY) {
+      const batch = images.slice(i, i + CONCURRENCY);
+      const dims = await Promise.all(batch.map(img => probeImageSize(img, IMG_PROXY)));
+
+      batch.forEach((img, j) => {
+        const d = dims[j];
+        // 尺寸探测失败（如加载超时/损坏）也保留，避免误杀
+        if (d && (d.w < minDim || d.h < minDim)) {
+          return; // 小图，剔除
+        }
+        result.push(img);
+      });
+    }
+    return result;
+  }
+
+  /**
+   * 探测单张图片的宽高
+   * @param {{url:string}} img
+   * @param {string} imgProxy
+   * @returns {Promise<{w:number,h:number}|null>}
+   */
+  function probeImageSize(img, imgProxy) {
+    return new Promise(resolve => {
+      const probe = new Image();
+      let settled = false;
+      const done = (d) => {
+        if (!settled) { settled = true; resolve(d); }
+      };
+      probe.onload = () => done({ w: probe.naturalWidth, h: probe.naturalHeight });
+      probe.onerror = () => done(null);
+      setTimeout(() => done(null), 8000); // 超时保护
+      probe.src = imgProxy + encodeURIComponent(img.url);
+    });
   }
 
   // ===================== 下载处理 =====================

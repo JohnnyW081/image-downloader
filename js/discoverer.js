@@ -79,6 +79,11 @@
     function add(rawSrc, sourceType) {
       const url = parseImageUrl(rawSrc, pageUrl, origin);
       if (!url) return false;
+      // 过滤动图（GIF 是动图主格式，WebP 可能是动图但不强制排除）
+      try {
+        const path = new URL(url).pathname.toLowerCase();
+        if (/\.gif(\?|#|$)/.test(path)) return false;
+      } catch {}
       const key = makeDedupKey(url);
       if (seen.has(key)) return false;
       seen.add(key);
