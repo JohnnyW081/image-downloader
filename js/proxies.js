@@ -93,6 +93,56 @@
    * @param {function(string):void} [opts.onStatus] 状态回调（UI 用）
    * @returns {Promise<{text:string, proxy:string, ms:number}>}
    */
+  /**
+   * 校验代理返回的到底是不是网页。
+   *
+   * 实测坑：allorigins.hexlet.app 对不存在的域名返回 **HTTP 200**，
+   * body 却是 {"contents":null,"status":{"error":{"code":"ENOTFOUND"}}}。
+   * 只看 res.ok 会把它当成成功，结果是「假成功 + 0 张图 + 没有任何提示」，
+   * 比明确报错更糟。所以这里既查 JSON 错误包，也查是否真的是 HTML。
+   */
+  function assertLooksLikeHtml(text, proxyName) {
+    const head = text.slice(0, 400).trim();
+
+    // 1) JSON 包装（allorigins 系）
+    if (head.startsWith('{') || head.startsWith('[')) {
+      let payload = null;
+      try { payload = JSON.parse(text); } catch (_) { /* 不是合法 JSON，往下走 */ }
+      if (payload && payload.status && payload.status.error) {
+        const err = payload.status.error;
+        const code = err.code || '';
+        const map = {
+          ENOTFOUND: '域名不存在或无法解析',
+          ECONNREFUSED: '目标站点拒绝连接',
+          ETIMEDOUT: '目标站点响应超时',
+          CERT_HAS_EXPIRED: '目标站点证书已过期'
+        };
+        const e = new Error(map[code] || `目标站点错误（${code || 'unknown'}）`);
+        e.status = 0;
+        throw e;
+      }
+      if (payload && payload.contents !== undefined) {
+        if (!payload.contents) {
+          const e = new Error('代理返回空内容');
+          e.status = 0;
+          throw e;
+        }
+        return payload.contents;           // get 形态：内容在 contents 里
+      }
+    }
+
+    // 2) 明显不是网页（JSON / 纯文本报错）
+    const lower = head.toLowerCase();
+    const looksHtml = lower.startsWith('<!doctype') || lower.startsWith('<html')
+      || lower.includes('<head') || lower.includes('<body') || lower.includes('<div');
+    if (!looksHtml) {
+      const e = new Error('返回内容不是网页（可能是代理的错误页）');
+      e.status = 0;
+      throw e;
+    }
+    return text;
+  }
+
   function fetchHtml(pageUrl, opts) {
     opts = opts || {};
     const primary = opts.primary || HTML_PRIMARY;
@@ -118,7 +168,9 @@
             e.status = 0;
             throw e;
           }
-          return { text, proxy: proxy.name };
+          // 关键：200 不代表拿到了网页，可能是代理的 JSON 错误包
+          const html = assertLooksLikeHtml(text, proxy.name);
+          return { text: html, proxy: proxy.name };
         })
         .catch(err => {
           const msg = describeError(err, proxy.name, timeout);
