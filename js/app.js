@@ -2,6 +2,11 @@
  * app.js — 应用主入口
  *
  * 协调 discoverer / downloader / ui 三个模块，管理全局状态。
+ *
+ * 抓取链路（详见 js/proxies.js 的实测依据）：
+ *   阶段1  首选代理并行竞速（4s）：自建Worker / Hexlet / AllOrigins 谁先成功用谁
+ *   阶段2  首选全挂 → 串行备用代理（Codetabs，3s/跳）
+ *   失败预算 ≈ 7s，保证 8 秒内一定给出成功结果或中文错误
  */
 
 (function () {
@@ -10,14 +15,9 @@
   // ===================== 配置 =====================
 
   /**
-   * 自建 Cloudflare Worker 代理。
-   *
-   * 为什么必须有它：浏览器同源策略不允许 JS 读取别的网站的 HTML，
-   * 所以「抓任意网页」必须有服务端代取。免费公共 CORS 代理已全部失效
-   * （实测 allorigins 超时、corsproxy 403、codetabs 超时），
-   * 只有自己的 Worker 稳定。源码见 worker/cors-proxy-worker.js。
-   *
-   * 该 Worker 只允许本站 Origin 调用，部署命令见 README。
+   * 自建 Cloudflare Worker 代理（可选加速通道，非必需）。
+   * 与公共代理并行竞速：它挂了公共代理也能独立工作，反之亦然。
+   * 源码见 worker/cors-proxy-worker.js，部署命令见 README。
    */
   const WORKER_PROXY = 'https://imgdl-proxy.279293606.workers.dev/?url=';
 
@@ -29,23 +29,33 @@
     return null;
   }
 
-  /**
-   * CORS 代理列表，按优先级自动切换。
-   * 注意：公共代理只留作兜底，不要依赖它们——随时可能挂。
-   */
-  const CORS_PROXIES = [
-    { name: '自建Worker', url: WORKER_PROXY, timeout: 8000 },
-  ];
+  // 代理池定义与竞速/回退逻辑在 js/proxies.js（2026-12 实测可用的免费公共代理）
+  const PX = ID.proxies;
+
+  // Worker 只允许 github.io / localhost 两种 Origin：
+  // 本地预览时 Origin=localhost 会被 Worker 放行且能命中缓存；
+  // 其它域名（如自定义域名）下不加入候选，避免白白拖 4s 才 403。
+  const WORKER_ALLOWED = ['johnnyw081.github.io', 'localhost', '127.0.0.1']
+    .includes(window.location.hostname);
+
+  /** HTML 抓取：并行竞速的首选代理（公共代理不依赖任何自建服务） */
+  let HTML_PRIMARY = PX.HTML_PRIMARY.map(p => ({ ...p }));
+  if (WORKER_ALLOWED) {
+    HTML_PRIMARY.unshift({ name: '自建Worker', url: WORKER_PROXY });
+  }
 
   const vercelProxy = getVercelProxy();
   if (vercelProxy) {
-    CORS_PROXIES.push({ name: 'Vercel代理', url: vercelProxy, timeout: 8000 });
+    HTML_PRIMARY.push({ name: 'Vercel代理', url: vercelProxy });
   }
 
-  CORS_PROXIES.push(
-    { name: 'allOrigins', url: 'https://api.allorigins.win/raw?url=', timeout: 5000 },
-    { name: 'corsproxy.io', url: 'https://corsproxy.io/?', timeout: 5000 }
-  );
+  /** HTML 抓取：首选全挂时的串行备用代理 */
+  const HTML_FALLBACK = PX.HTML_FALLBACK;
+
+  /** 图片二进制代理链（缩略图探测 + 下载共用；顺序=实测可靠度） */
+  const CORS_PROXIES = WORKER_ALLOWED
+    ? [{ name: '自建Worker', url: WORKER_PROXY, timeout: 8000 }].concat(PX.IMAGE_CHAIN)
+    : PX.IMAGE_CHAIN.slice();
 
   // ===================== 状态 =====================
 
@@ -98,60 +108,20 @@
     ID.ui.setLoading(true);
     ID.ui.showState('loading', `正在抓取 ${url} ...`);
 
-    let lastError = null;
-    let htmlText = null;
-    let usedProxy = null;
-
-    // 遍历代理列表，直到成功。加总时限，避免多通道串行把界面拖到 20s+。
-    const failures = [];
-    const deadline = Date.now() + 12000;
-    for (const proxy of CORS_PROXIES) {
-      const left = deadline - Date.now();
-      if (left < 1500) {                     // 剩太少就不试了，直接报错
-        failures.push(`${proxy.name}:跳过(总时限)`);
-        continue;
-      }
-      const timeout = Math.min(proxy.timeout || 8000, left);
-      try {
-        ID.ui.showState('loading', `正在通过 ${proxy.name} 抓取 ${url} ...`);
-        const proxyUrl = proxy.url + encodeURIComponent(url);
-        const res = await fetch(proxyUrl, { signal: AbortSignal.timeout(timeout) });
-
-        if (!res.ok) {
-          // 403/419 多为目标站反爬，提示要能区分开
-          const hint = res.status === 403 || res.status === 419
-            ? '（目标站拒绝非浏览器访问）'
-            : '';
-          lastError = { msg: `HTTP ${res.status}`, detail: `${proxy.name}${hint}` };
-          failures.push(`${proxy.name}:${res.status}${hint}`);
-          continue;
-        }
-
-        htmlText = await res.text();
-        if (!htmlText || htmlText.length < 50) {
-          lastError = { msg: '返回内容为空', detail: proxy.name };
-          failures.push(`${proxy.name}:空响应`);
-          continue;
-        }
-
-        usedProxy = proxy.name;
-        break;
-      } catch (err) {
-        const isTimeout = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
-        lastError = {
-          msg: isTimeout ? `超时 ${timeout}ms` : (err.message || '请求失败'),
-          detail: proxy.name
-        };
-        failures.push(`${proxy.name}:${isTimeout ? '超时' : '错误'}`);
-        continue;
-      }
-    }
-
-    if (!htmlText) {
+    // 阶段1/2：并行竞速 + 备用串行，失败预算 7s（8s 内必有结论）
+    let fetched;
+    try {
+      fetched = await PX.fetchHtml(url, {
+        primary: HTML_PRIMARY,
+        fallback: HTML_FALLBACK,
+        onStatus: s => ID.ui.showState('loading', s)
+      });
+    } catch (err) {
       ID.ui.showState('error', {
-        msg: '抓取失败',
-        detail: `已尝试 ${CORS_PROXIES.length} 个通道 — ${failures.join('、')}。`
-              + ` 若是 403/419，说明目标网站禁止自动抓取，换个网址试试。`
+        msg: '抓取失败：无法获取该网页',
+        detail: (err.reasons || [err.message || '未知错误']).join('；')
+              + (err.hint ? '。' + err.hint : '')
+              + ' 若出现 403/419，说明目标网站禁止自动抓取，换个网址试试。'
       });
       ID.ui.showToast('❌ 抓取失败，请看下方原因', true);
       ID.ui.setLoading(false);
@@ -160,36 +130,39 @@
 
     try {
       // 解析 HTML 提取图片
-      const data = ID.discoverer.parseImagesFromHtml(htmlText, url);
+      const data = ID.discoverer.parseImagesFromHtml(fetched.text, url);
 
       if (data.images.length === 0) {
         ID.ui.showState('empty', '页面中没有找到图片');
         return;
       }
 
-      // 过滤小尺寸图片（探测实际宽高，剔除过小的）
-      ID.ui.showState('loading', '正在检测图片尺寸，过滤小图...');
-      const MIN_DIM = 200; // 宽或高小于 200px 视为小图剔除
-      const filtered = await filterSmallImages(data.images, CORS_PROXIES, MIN_DIM);
-      const removedSmall = data.images.length - filtered.length;
-
-      if (filtered.length === 0) {
-        ID.ui.showState('empty', `找到 ${data.images.length} 张，但均为小尺寸图片（<${MIN_DIM}px），已全部过滤`);
-        return;
-      }
-
-      // 保存状态并渲染
-      allImages = filtered;
+      // 立即渲染首屏（不阻塞），小图过滤改到后台静默进行
+      allImages = data.images;
       selectedIndices = new Set(allImages.map((_, i) => i)); // 默认全选
 
       ID.ui.renderImageGrid(allImages, selectedIndices, {
-        title: data.title + ` (via ${usedProxy})`,
+        title: data.title + ` (via ${fetched.proxy})`,
         onDownload: handleDownload
       });
 
-      const filterNote = removedSmall > 0 ? `，已过滤 ${removedSmall} 张小图` : '';
-      const msg = `✅ ${usedProxy} 找到 ${data.total} 张（${Object.entries(data.sourceStats).map(([k, v]) => `${k}:${v}`).join(', ')}）${filterNote}`;
+      const msg = `✅ ${fetched.proxy} 找到 ${data.total} 张（${Object.entries(data.sourceStats).map(([k, v]) => `${k}:${v}`).join(', ')}）`;
       ID.ui.showToast(msg, false, 2000);
+
+      // 后台过滤 <200px 小图，完成后静默刷新；任何异常不影响当前结果
+      const snapshot = allImages;
+      backgroundFilterSmallImages(snapshot, 200).then(filtered => {
+        if (allImages !== snapshot) return;  // 用户已重新抓取，丢弃过期结果
+        if (filtered.length === 0 || filtered.length === allImages.length) return;
+        const removedSmall = allImages.length - filtered.length;
+        allImages = filtered;
+        selectedIndices = new Set(allImages.map((_, i) => i));
+        ID.ui.renderImageGrid(allImages, selectedIndices, {
+          title: data.title + ` (via ${fetched.proxy})`,
+          onDownload: handleDownload
+        });
+        ID.ui.showToast(`已自动过滤 ${removedSmall} 张小图（<200px）`, false, 2500);
+      }).catch(() => {});
 
     } catch (err) {
       ID.ui.showState('error', { msg: '解析失败', detail: err.message || '未知错误' });
@@ -199,28 +172,24 @@
     }
   }
 
-  // ===================== 小尺寸图片过滤 =====================
+  // ===================== 小尺寸图片过滤（后台执行，不阻塞首屏） =====================
 
   /**
-   * 探测图片实际尺寸，过滤掉宽或高小于 minDim 的图片
+   * 探测图片实际尺寸，过滤掉宽或高小于 minDim 的小图。
+   * 分批并行探测；探测失败（超时/防盗链）一律保留，避免误杀。
    * @param {Array} images - 图片对象数组
-   * @param {Array} proxies - 代理列表
    * @param {number} minDim - 最小边长阈值
    * @returns {Promise<Array>}
    */
-  async function filterSmallImages(images, proxies, minDim) {
-    const IMG_PROXY = proxies.find(p => p && p.url)?.url || 'https://api.allorigins.win/raw?url=';
+  async function backgroundFilterSmallImages(images, minDim) {
     const result = [];
-
-    // 分批并行探测尺寸，避免一次加载太多
     const CONCURRENCY = 10;
     for (let i = 0; i < images.length; i += CONCURRENCY) {
       const batch = images.slice(i, i + CONCURRENCY);
-      const dims = await Promise.all(batch.map(img => probeImageSize(img, IMG_PROXY)));
+      const dims = await Promise.all(batch.map(probeImageSize));
 
       batch.forEach((img, j) => {
         const d = dims[j];
-        // 尺寸探测失败（如加载超时/损坏）也保留，避免误杀
         if (d && (d.w < minDim || d.h < minDim)) {
           return; // 小图，剔除
         }
@@ -231,22 +200,31 @@
   }
 
   /**
-   * 探测单张图片的宽高
+   * 探测单张图片的宽高：按代理链逐个回退，全部失败则保留该图。
    * @param {{url:string}} img
-   * @param {string} imgProxy
    * @returns {Promise<{w:number,h:number}|null>}
    */
-  function probeImageSize(img, imgProxy) {
+  function probeImageSize(img) {
     return new Promise(resolve => {
       const probe = new Image();
       let settled = false;
+      let attempt = 0;
       const done = (d) => {
         if (!settled) { settled = true; resolve(d); }
       };
       probe.onload = () => done({ w: probe.naturalWidth, h: probe.naturalHeight });
-      probe.onerror = () => done(null);
-      setTimeout(() => done(null), 8000); // 超时保护
-      probe.src = imgProxy + encodeURIComponent(img.url);
+      probe.onerror = () => {
+        if (settled) return;
+        if (attempt < CORS_PROXIES.length) {
+          const p = CORS_PROXIES[attempt++];
+          probe.src = p.url + encodeURIComponent(img.url);
+        } else {
+          done(null); // 链上全部失败 → 保留，不误杀
+        }
+      };
+      setTimeout(() => done(null), 6000); // 单图总超时保护
+      const p0 = CORS_PROXIES[attempt++];
+      probe.src = p0.url + encodeURIComponent(img.url);
     });
   }
 

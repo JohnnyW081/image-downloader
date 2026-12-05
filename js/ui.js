@@ -118,9 +118,10 @@
     `;
 
     const grid = document.getElementById('imageGrid');
-    const proxies = window.ID.CORS_PROXIES || [{ url: 'https://api.allorigins.win/raw?url=' }];
-    // 缩略图用第一个可用的代理（自动回退由 app.js 控制）
-    const IMG_PROXY = proxies.find(p => p && p.url)?.url || 'https://api.allorigins.win/raw?url=';
+    const proxies = (window.ID && window.ID.CORS_PROXIES) ||
+      [{ url: 'https://allorigins.hexlet.app/raw?url=' }];
+    // thumb proxy chain: try next on error, direct fallback last
+    const THUMB_CHAIN = proxies.filter(p => p && p.url).map(p => p.url);
 
     // 分块渲染（虚拟滚动效果）
     function renderItems(items) {
@@ -134,7 +135,7 @@
           <div class="checkbox"></div>
           <div class="img-index">#${storedSortIndex ? storedSortIndex.indexOf(realIdx) + 1 : realIdx + 1}</div>
           <div class="thumb-wrap">
-            <img src="${IMG_PROXY + encodeURIComponent(img.url)}" alt="${escapeHtml(img.fileName)}" loading="lazy">
+            <img alt="${escapeHtml(img.fileName)}" loading="lazy">
           </div>
           <div class="file-info">
             <div class="name" title="${escapeHtml(img.fileName)}">${escapeHtml(truncate(img.fileName, 28))}</div>
@@ -143,14 +144,20 @@
           <div class="source-tag">${img.sourceType || 'img'}</div>
         `;
 
-        // 图片错误兜底
+        // thumb fallback: proxy chain -> direct -> X
         const imgEl = item.querySelector('img');
+        let thumbAttempt = 0;
         imgEl.onerror = function () {
-          this.src = img.url;
-          this.onerror = function () {
-            this.parentElement.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#52525b;font-size:13px">❌</div>';
-          };
+          if (thumbAttempt < THUMB_CHAIN.length) {
+            this.src = THUMB_CHAIN[thumbAttempt++] + encodeURIComponent(img.url);
+          } else if (thumbAttempt === THUMB_CHAIN.length) {
+            thumbAttempt++;
+            this.src = img.url; // last resort: direct
+          } else {
+            this.parentElement.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#52525b;font-size:13px">\u274c</div>';
+          }
         };
+        imgEl.src = THUMB_CHAIN[thumbAttempt++] + encodeURIComponent(img.url);
 
         imgEl.addEventListener('load', () => item.classList.remove('loading'));
 

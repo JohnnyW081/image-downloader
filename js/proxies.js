@@ -2,8 +2,8 @@
  * proxies.js — 公共 CORS 代理池（HTML 抓取 + 图片二进制）
  *
  * 设计要点：
- * 1. HTML 抓取：首选代理「并行竞速」（Promise.any），4 秒内必出结果或失败，
- *    首选全挂才串行尝试备用代理，整体失败预算 ≤ 7 秒（满足"8 秒内必须报错"）。
+ * 1. HTML 抓取：首选代理「并行竞速」（Promise.any，6.5s 上限），
+ *    首选全挂才串行尝试备用代理，失败总预算 7.6s（满足"8 秒内必须报错"）。
  * 2. 图片二进制：串行链式回退（每个代理 7~10 秒），下载不设 8 秒硬约束但逐跳快速切换。
  * 3. 所有失败都归类为中文可读错误（超时 / 限流 / 404 / 网络不可达），供 UI 直接展示。
  *
@@ -41,8 +41,9 @@
 
   // ===================== 超时/预算（毫秒） =====================
 
-  const RACE_TIMEOUT = 4000;      // 首选并行竞速超时
-  const FALLBACK_TIMEOUT = 3000;   // 备用代理单跳超时（4000+3000=7000 < 8000）
+  const RACE_TIMEOUT = 6500;      // 首选并行竞速超时（并行执行，不累加；慢代理 HN 实测需 4~8s）
+  const FAIL_DEADLINE = 7600;     // 失败总预算：无论首选耗时多久，保证 8s 内报错
+  const FALLBACK_TIMEOUT = 1400;   // 备用代理单跳超时上限（实际取 min(1400, 剩余预算)）
   const IMAGE_TIMEOUT = 8000;      // 图片单跳超时
 
   // ===================== 错误描述（中文可读） =====================
@@ -130,7 +131,7 @@
     onStatus(`正在并行请求 ${primary.map(p => p.name).join(' / ')} ...`);
 
     // 阶段 1：并行竞速，任一成功即可
-    const racePromise = Promise.any(primary.map(p => attemptOne(p, RACE_TIMEOUT)))
+    const racePromise = Promise.any(primary.map(p => attemptOne(p, p.timeout || RACE_TIMEOUT)))
       .catch(err => {
         // AggregateError: 所有首选都失败
         const errs = (err && err.errors) || [];
@@ -139,19 +140,28 @@
         throw { phase: 'primary-failed' };
       });
 
-    // 阶段 2：首选全挂 → 串行备用代理
+    // 阶段 2：首选全挂 → 串行备用代理（总预算 7.6s，含竞速阶段已耗时）
     return racePromise.catch(() => {
       if (!fallback.length) throw { phase: 'done' };
       onStatus(`首选代理失败，切换备用代理 ${fallback.map(p => p.name).join(' / ')} ...`);
       let chain = Promise.reject();
       for (const p of fallback) {
-        chain = chain.catch(() => attemptOne(p, FALLBACK_TIMEOUT).then(r => {
-          r.fallbackUsed = true;
-          return r;
-        }).catch(e2 => {
-          if (e2 && e2.reason) reasons.push(e2.reason);
-          throw e2;
-        }));
+        chain = chain.catch(() => {
+          const left = started + FAIL_DEADLINE - Date.now();
+          if (left < 500) {
+            const e = new Error('budget');
+            e.reason = `总时限已用尽（${Math.round(FAIL_DEADLINE / 1000)} 秒预算）`;
+            throw e;
+          }
+          const t = Math.min(FALLBACK_TIMEOUT, left);
+          return attemptOne(p, t).then(r => {
+            r.fallbackUsed = true;
+            return r;
+          }).catch(e2 => {
+            if (e2 && e2.reason) reasons.push(e2.reason);
+            throw e2;
+          });
+        });
       }
       return chain;
     }).then(result => {
@@ -248,6 +258,7 @@
     HTML_FALLBACK,
     IMAGE_CHAIN,
     RACE_TIMEOUT,
+    FAIL_DEADLINE,
     FALLBACK_TIMEOUT,
     IMAGE_TIMEOUT,
     fetchHtml,
