@@ -9,29 +9,42 @@
 
   // ===================== 配置 =====================
 
-  /** Vercel 代理地址（自动检测） */
+  /**
+   * 自建 Cloudflare Worker 代理。
+   *
+   * 为什么必须有它：浏览器同源策略不允许 JS 读取别的网站的 HTML，
+   * 所以「抓任意网页」必须有服务端代取。免费公共 CORS 代理已全部失效
+   * （实测 allorigins 超时、corsproxy 403、codetabs 超时），
+   * 只有自己的 Worker 稳定。源码见 worker/cors-proxy-worker.js。
+   *
+   * 该 Worker 只允许本站 Origin 调用，部署命令见 README。
+   */
+  const WORKER_PROXY = 'https://imgdl-proxy.279293606.workers.dev/?url=';
+
+  /** Vercel 代理地址（自动检测，兼容旧部署方式） */
   function getVercelProxy() {
-    // 如果部署在 Vercel 上，自动拼接 API 地址
     if (window.location.hostname.endsWith('.vercel.app') || window.location.hostname === 'localhost') {
       return window.location.origin + '/api/proxy?url=';
     }
     return null;
   }
 
-  /** CORS 代理列表（按优先级排序，自动切换） */
-  const CORS_PROXIES = [];
+  /**
+   * CORS 代理列表，按优先级自动切换。
+   * 注意：公共代理只留作兜底，不要依赖它们——随时可能挂。
+   */
+  const CORS_PROXIES = [
+    { name: '自建Worker', url: WORKER_PROXY, timeout: 8000 },
+  ];
 
-  // 自动添加 Vercel 代理（如果在 Vercel 上运行）
   const vercelProxy = getVercelProxy();
   if (vercelProxy) {
-    CORS_PROXIES.push({ name: '自建代理', url: vercelProxy });
+    CORS_PROXIES.push({ name: 'Vercel代理', url: vercelProxy, timeout: 8000 });
   }
 
-  // 添加免费公共代理作为后备
   CORS_PROXIES.push(
-    { name: 'allOrigins', url: 'https://api.allorigins.win/raw?url=' },
-    { name: 'corsproxy.io', url: 'https://corsproxy.io/?' },
-    { name: 'codetabs', url: 'https://api.codetabs.com/v1/proxy?quest=' }
+    { name: 'allOrigins', url: 'https://api.allorigins.win/raw?url=', timeout: 5000 },
+    { name: 'corsproxy.io', url: 'https://corsproxy.io/?', timeout: 5000 }
   );
 
   // ===================== 状态 =====================
@@ -89,38 +102,58 @@
     let htmlText = null;
     let usedProxy = null;
 
-    // 遍历代理列表，直到成功
+    // 遍历代理列表，直到成功。加总时限，避免多通道串行把界面拖到 20s+。
+    const failures = [];
+    const deadline = Date.now() + 12000;
     for (const proxy of CORS_PROXIES) {
+      const left = deadline - Date.now();
+      if (left < 1500) {                     // 剩太少就不试了，直接报错
+        failures.push(`${proxy.name}:跳过(总时限)`);
+        continue;
+      }
+      const timeout = Math.min(proxy.timeout || 8000, left);
       try {
         ID.ui.showState('loading', `正在通过 ${proxy.name} 抓取 ${url} ...`);
         const proxyUrl = proxy.url + encodeURIComponent(url);
-        const res = await fetch(proxyUrl, { signal: AbortSignal.timeout(15000) });
+        const res = await fetch(proxyUrl, { signal: AbortSignal.timeout(timeout) });
 
         if (!res.ok) {
-          lastError = { msg: '代理请求失败', detail: `${proxy.name} 返回 HTTP ${res.status}` };
+          // 403/419 多为目标站反爬，提示要能区分开
+          const hint = res.status === 403 || res.status === 419
+            ? '（目标站拒绝非浏览器访问）'
+            : '';
+          lastError = { msg: `HTTP ${res.status}`, detail: `${proxy.name}${hint}` };
+          failures.push(`${proxy.name}:${res.status}${hint}`);
           continue;
         }
 
         htmlText = await res.text();
         if (!htmlText || htmlText.length < 50) {
-          lastError = { msg: '代理返回内容为空', detail: `${proxy.name} 返回空响应` };
+          lastError = { msg: '返回内容为空', detail: proxy.name };
+          failures.push(`${proxy.name}:空响应`);
           continue;
         }
 
         usedProxy = proxy.name;
         break;
       } catch (err) {
-        lastError = { msg: err.message || '请求失败', detail: `通过 ${proxy.name} 请求时出错` };
+        const isTimeout = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+        lastError = {
+          msg: isTimeout ? `超时 ${timeout}ms` : (err.message || '请求失败'),
+          detail: proxy.name
+        };
+        failures.push(`${proxy.name}:${isTimeout ? '超时' : '错误'}`);
         continue;
       }
     }
 
     if (!htmlText) {
       ID.ui.showState('error', {
-        msg: '所有代理均失败',
-        detail: `已尝试 ${CORS_PROXIES.length} 个代理。最后错误: ${lastError?.msg} ${lastError?.detail || ''}`
+        msg: '抓取失败',
+        detail: `已尝试 ${CORS_PROXIES.length} 个通道 — ${failures.join('、')}。`
+              + ` 若是 403/419，说明目标网站禁止自动抓取，换个网址试试。`
       });
-      ID.ui.showToast('❌ 代理请求全部失败，稍后再试', true);
+      ID.ui.showToast('❌ 抓取失败，请看下方原因', true);
       ID.ui.setLoading(false);
       return;
     }

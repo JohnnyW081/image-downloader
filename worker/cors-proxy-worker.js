@@ -15,12 +15,29 @@
  *   https://你的worker域名.workers.dev/?url=目标网址
  */
 
-// 允许的来源（生产环境建议限制为你的域名）
+// 允许的来源。开放 * 会让这个 Worker 变成任何人都能用的公开代理，
+// 很快被拿去刷额度/做坏事，所以收紧到自己的站点 + 本地开发地址。
 const ALLOWED_ORIGINS = [
-  '*',  // 开发阶段开放，上线后改为你的域名
-  // 'https://johnnyw081.github.io',
-  // 'https://你的自定义域名.com',
+  'https://johnnyw081.github.io',
+  'http://localhost:8000',
+  'http://127.0.0.1:8000',
+  'http://localhost:8080',
+  'http://127.0.0.1:8080',
+  'http://localhost:5500',
+  'http://127.0.0.1:5500',
 ];
+
+/**
+ * 来源校验：浏览器 fetch 会带 Origin（或 Referer），据此挡掉外部滥用。
+ * 两者都没有时放行，方便用 curl/脚本自测（风险可接受，仍受 SSRF 过滤保护）。
+ */
+function originAllowed(request) {
+  const src = request.headers.get('Origin') || request.headers.get('Referer') || '';
+  if (!src) return true;
+  let host = '';
+  try { host = new URL(src).origin; } catch { return false; }
+  return ALLOWED_ORIGINS.includes(host);
+}
 
 // 允许的请求方法
 const ALLOWED_METHODS = ['GET', 'HEAD', 'OPTIONS'];
@@ -236,6 +253,19 @@ export default {
     // 只允许 GET / HEAD / OPTIONS
     if (!ALLOWED_METHODS.includes(method)) {
       return errorResponse(`Method ${method} not allowed`, 405);
+    }
+
+    // 来源校验：挡掉非本站发起的调用
+    if (!originAllowed(request)) {
+      return errorResponse('Origin not allowed', 403);
+    }
+
+    // 健康检查：部署后用它确认 Worker 活着
+    if (new URL(request.url).pathname === '/health') {
+      return new Response(JSON.stringify({
+        ok: true, service: 'imgdl-proxy',
+        allowed_origins: ALLOWED_ORIGINS,
+      }), { headers: corsHeaders() });
     }
 
     try {

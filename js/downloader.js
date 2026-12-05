@@ -10,8 +10,11 @@
 
   // ===================== 常量 =====================
 
-  /** CORS 图片代理（与 app.js 共用配置，此处为默认值，实际由 app.js 覆盖） */
-  const DEFAULT_IMG_PROXY = 'https://api.allorigins.win/raw?url=';
+  /** 默认代理（实际由 app.js 的 CORS_PROXIES 覆盖，这里只做兜底） */
+  const DEFAULT_IMG_PROXY = 'https://imgdl-proxy.279293606.workers.dev/?url=';
+
+  /** 单次请求默认超时。公共代理常年超时，超过 8s 基本没救，早点换下一个。 */
+  const DEFAULT_TIMEOUT = 8000;
 
   // ===================== 工具函数 =====================
 
@@ -30,18 +33,27 @@
    * 依次尝试代理列表，返回第一个成功的 fetch 响应
    */
   async function fetchWithFallback(url, proxies) {
+    const tried = [];
     let lastErr = null;
     for (const proxy of proxies) {
+      const name = typeof proxy === 'string' ? 'proxy' : (proxy.name || 'proxy');
+      const base = typeof proxy === 'string' ? proxy : proxy.url;
+      const timeout = (typeof proxy === 'object' && proxy.timeout) || DEFAULT_TIMEOUT;
       try {
-        const proxyUrl = (typeof proxy === 'string' ? proxy : proxy.url) + encodeURIComponent(url);
-        const res = await fetch(proxyUrl, { signal: AbortSignal.timeout(15000) });
+        const proxyUrl = base + encodeURIComponent(url);
+        const res = await fetch(proxyUrl, { signal: AbortSignal.timeout(timeout) });
         if (res.ok) return await res.blob();
-        lastErr = new Error(`HTTP ${res.status}`);
+        lastErr = new Error(`${name}: HTTP ${res.status}`);
+        tried.push(`${name}(${res.status})`);
       } catch (e) {
-        lastErr = e;
+        const isTimeout = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+        lastErr = new Error(`${name}: ${isTimeout ? `超时 ${timeout}ms` : (e.message || '失败')}`);
+        tried.push(`${name}(${isTimeout ? '超时' : '错误'})`);
       }
     }
-    throw lastErr || new Error('所有代理均失败');
+    // 把每个代理的失败原因都带出来，用户才知道为什么失败
+    const detail = tried.length ? `（已尝试 ${tried.length} 个：${tried.join('、')}）` : '';
+    throw new Error(`所有代理均失败${detail}`);
   }
 
   /**
